@@ -1,0 +1,45 @@
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: demo
+      POSTGRES_PASSWORD: demo
+      POSTGRES_DB: demo_saas
+    volumes:
+      - demo_pgdata:/var/lib/postgresql/data
+    networks:
+      - backend
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U demo -d demo_saas"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  api:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql+psycopg2://demo:demo@db:5432/demo_saas
+    ports:
+      # Bind to localhost only — reachable from the host (hacker agent) but not
+      # from other machines on the LAN. Do NOT use an internal-only network for
+      # the api service: that prevents port publishing on some Docker setups.
+      - "127.0.0.1:8000:8000"
+    networks:
+      - backend
+      - frontend
+
+networks:
+  # DB is isolated — no route to the internet.
+  backend:
+    internal: true
+  # API joins frontend so published ports work from the host.
+  frontend:
+    driver: bridge
+
+volumes:
+  demo_pgdata:
