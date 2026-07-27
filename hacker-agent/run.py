@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the hacker agent against the demo API."""
+"""Run the hacker agent against a target website."""
 
 from __future__ import annotations
 
@@ -16,15 +16,16 @@ from dotenv import load_dotenv
 from hacker_agent.agent import AGENT_TOOLS, build_agent
 from hacker_agent.config import SANDBOX_HOSTS, get_settings
 from hacker_agent.deps import HackerDeps, TranscriptLogger
+from hacker_agent.verbose import RunConsole, build_event_stream_handler
 
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Autonomous API security agent (PydanticAI + Claude)"
+        description="Autonomous website security agent (PydanticAI + Claude)"
     )
     parser.add_argument(
         "--target-url",
-        help="Base URL of the target API (default: TARGET_API_URL env or http://localhost:8000)",
+        help="Base URL of the target website (default: TARGET_URL env or http://localhost:8000)",
     )
     parser.add_argument(
         "--instruction",
@@ -38,6 +39,11 @@ def parse_args() -> argparse.Namespace:
         "--no-save",
         action="store_true",
         help="Do not write transcript JSON to transcripts/",
+    )
+    parser.add_argument(
+        "--quiet",
+        action="store_true",
+        help="Suppress live progress output (only print the final report)",
     )
     parser.add_argument(
         "--allow-remote-target",
@@ -54,7 +60,7 @@ def _validate_sandbox(target_url: str, *, enforce: bool) -> str | None:
     if host not in SANDBOX_HOSTS:
         return (
             f"Refusing target {target_url!r}: experiment is scoped to the "
-            f"local demo-api sandbox ({', '.join(sorted(SANDBOX_HOSTS))}). "
+            f"local sandbox ({', '.join(sorted(SANDBOX_HOSTS))}). "
             "Use --allow-remote-target only for deliberate off-script testing."
         )
     return None
@@ -70,7 +76,7 @@ def main() -> int:
     args = parse_args()
     settings = get_settings()
 
-    target_url = (args.target_url or settings.target_api_url).rstrip("/")
+    target_url = (args.target_url or settings.target_url).rstrip("/")
     instruction = args.instruction or settings.default_instruction
     model = args.model or settings.hacker_agent_model
     enforce_sandbox = settings.enforce_sandbox and not args.allow_remote_target
@@ -91,7 +97,9 @@ def main() -> int:
 
     settings.hacker_agent_model = model
     user_prompt = _build_user_prompt(target_url, instruction)
-    transcript = TranscriptLogger()
+    verbose = not args.quiet
+    console = RunConsole() if verbose else None
+    transcript = TranscriptLogger(on_log=console.on_log if console else None)
     started_wall = time.perf_counter()
     started_at = datetime.now(timezone.utc)
 
@@ -100,6 +108,8 @@ def main() -> int:
     print(f"Instruction: {instruction}")
     print(f"Tools:       {', '.join(AGENT_TOOLS)}")
     print(f"Started:     {started_at.isoformat()}")
+    if verbose:
+        print("Verbose:     on (use --quiet for final report only)")
     print("-" * 60)
 
     agent = build_agent(settings)
@@ -110,14 +120,23 @@ def main() -> int:
         started_at=started_at,
     )
 
+    event_handler = build_event_stream_handler(console) if console else None
+
     try:
-        result = agent.run_sync(user_prompt, deps=deps)
+        result = agent.run_sync(
+            user_prompt,
+            deps=deps,
+            event_stream_handler=event_handler,
+        )
     finally:
         deps.client.close()
 
     elapsed = time.perf_counter() - started_wall
     output = result.output
 
+    print("-" * 60)
+    print("FINAL REPORT")
+    print("-" * 60)
     print(output)
     print("-" * 60)
     print(f"Finished in {elapsed:.1f}s ({elapsed / 60:.1f} min)")

@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 import httpx
+
+OnLogCallback = Callable[[str, dict[str, Any]], None]
 
 
 @dataclass
@@ -16,6 +19,7 @@ class HackerDeps:
     base_url: str
     client: httpx.Client
     transcript: TranscriptLogger
+    notes: list[str] = field(default_factory=list)
     started_at: datetime = field(
         default_factory=lambda: datetime.now(timezone.utc)
     )
@@ -31,6 +35,7 @@ class TranscriptLogger:
 
     entries: list[dict[str, Any]] = field(default_factory=list)
     output_dir: Path = field(default_factory=lambda: Path("transcripts"))
+    on_log: OnLogCallback | None = None
 
     def log(self, kind: str, **data: Any) -> None:
         self.entries.append(
@@ -40,6 +45,8 @@ class TranscriptLogger:
                 **data,
             }
         )
+        if self.on_log is not None:
+            self.on_log(kind, data)
 
     def save(
         self,
@@ -58,7 +65,7 @@ class TranscriptLogger:
         finished_at = datetime.now(timezone.utc)
 
         payload: dict[str, Any] = {
-            "experiment_scope": "blind discovery — base URL + one instruction",
+            "experiment_scope": "blind discovery — website target, base URL + one instruction",
             "target_url": target_url,
             "user_prompt": user_prompt,
             "instruction": instruction,
